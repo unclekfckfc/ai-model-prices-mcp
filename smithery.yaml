@@ -1,0 +1,10 @@
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    required: []
+    properties: {}
+  commandFunction: |
+    (config) => ({ command: 'python3', args: ['server.py'] })
+build:
+  dockerfile: Dockerfile

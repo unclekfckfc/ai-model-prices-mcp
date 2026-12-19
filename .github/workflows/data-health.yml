@@ -1,0 +1,64 @@
+name: data-health
+
+on:
+  schedule:
+    - cron: '30 1 * * *'   # 每天 09:30 CST
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check upstream price data freshness
+        id: chk
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, datetime
+          url = "https://unclekfckfc.github.io/price/site/api/v1/models.json"
+          req = urllib.request.Request(url, headers={"User-Agent": "data-health/1.0"})
+          d = json.loads(urllib.request.urlopen(req, timeout=30).read())
+          gen = datetime.datetime.fromisoformat(d["generated_at"])
+          age = (datetime.datetime.now() - gen).total_seconds() / 3600
+          print("count=%s generated_at=%s age_hours=%.1f" % (d["count"], gen, age))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("age=%.1f\n" % age)
+              f.write("count=%s\n" % d["count"])
+              f.write("stale=%s\n" % ("1" if age > 36 else "0"))
+          PY
+      - name: Open issue when data is stale
+        if: steps.chk.outputs.stale == '1'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const age = '${{ steps.chk.outputs.age }}';
+            const title = `数据过期：上游 models.json 已 ${age} 小时未更新`;
+            const { data: open } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'data-stale'
+            });
+            if (open.length) { core.info('已有未关闭的过期提醒，跳过'); return; }
+            await github.rest.issues.create({
+              owner: context.repo.owner, repo: context.repo.repo,
+              title, labels: ['data-stale'],
+              body: `检测时间 ${new Date().toISOString()}\n数据时长 ${age} 小时（阈值 36）。\n模型数 ${{ steps.chk.outputs.count }}。\n\n检查 daily 构建是否失败：https://github.com/unclekfckfc/unclekfckfc.github.io/actions`
+            });
+      - name: Smoke test MCP tools
+        run: |
+          python3 - <<'PY' > /tmp/req.jsonl
+          import json
+          for m in [
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}},
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cheapest_models_for_usage","arguments":{"monthly_input_tokens":90000000,"monthly_output_tokens":10000000,"limit":3}}},
+          ]: print(json.dumps(m))
+          PY
+          AI_PRICES_TRACK=0 python3 server.py < /tmp/req.jsonl > /tmp/resp.jsonl
+          python3 - <<'PY'
+          import json,sys
+          lines=[json.loads(l) for l in open('/tmp/resp.jsonl')]
+          assert any(d.get('id')==2 and not d['result'].get('isError') for d in lines), 'tool call failed'
+          print('smoke ok')
+          PY

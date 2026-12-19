@@ -107,6 +107,12 @@ export AI_PRICES_TRACK=0
 | 商业产品内嵌 | 日均 5 万次起可谈 | 需署名与回调；超过后转为企业许可 |
 | 数据再分发 | 需授权 | CC BY 4.0 允许署名商用，但不得转卖原始数据包 |
 
+## 在线试用（Glama 收录页）
+
+[![ai-model-prices-mcp MCP server](https://glama.ai/mcp/servers/unclekfckfc/ai-model-prices-mcp/badges/score.svg)](https://glama.ai/mcp/servers/unclekfckfc/ai-model-prices-mcp)
+
+收录页：https://glama.ai/mcp/servers/unclekfckfc/ai-model-prices-mcp —— 可在页面上浏览全部工具与质量评分，或用 [MCP Inspector](https://glama.ai/mcp/inspector) 在浏览器里直接试跑本 server，再决定是否安装。
+
 ## 已知边界
 
 - 只有挂牌价，不含缓存命中折扣、阶梯价、企业协议价；实际账单通常低 5–20%，但排序基本一致。

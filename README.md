@@ -113,6 +113,17 @@ export AI_PRICES_TRACK=0
 
 收录页：https://glama.ai/mcp/servers/unclekfckfc/ai-model-prices-mcp —— 可在页面上浏览全部工具与质量评分，或用 [MCP Inspector](https://glama.ai/mcp/inspector) 在浏览器里直接试跑本 server，再决定是否安装。
 
+## 官方 MCP Registry 收录
+
+注册名 `io.github.unclekfckfc/ai-model-prices-mcp`，状态 active，可在 [官方 MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.unclekfckfc) 直接查询。
+
+不想配 uv / 下载 clone 的，直接装 MCPB 包（官方捆绑格式，Claude Desktop 一键安装）：
+
+- 最新版下载：https://github.com/unclekfckfc/ai-model-prices-mcp/releases/latest/download/ai-model-prices-mcp.mcpb
+- Registry 里的包条目带 SHA-256 校验，防篡改。
+
+版本发布链路全自动：`manifest.json` / `server.py` 变更推到 main 后，GitHub Actions 自动重新打包 MCPB、上传 Release、并经 Actions OIDC 重新发布到官方 Registry——全程无人工步骤。
+
 ## 已知边界
 
 - 只有挂牌价，不含缓存命中折扣、阶梯价、企业协议价；实际账单通常低 5–20%，但排序基本一致。
@@ -130,4 +141,5 @@ export AI_PRICES_TRACK=0
 ## 自动化
 
 - `.github/workflows/data-health.yml`：每天 09:30 CST 检查上游数据新鲜度，超过 36 小时自动开 issue 并跑一次工具冒烟测试。
+- `.github/workflows/publish-mcp.yml`：MCPB 打包 + 官方 MCP Registry 发布（Actions OIDC，零人工）。
 - 本机可用 `uvx --from . ai-model-prices-mcp` 以源码目录直接跑（改完码立即验证，不用发布）。

@@ -1,6 +1,8 @@
 # ai-model-prices-mcp
 
-472 个 LLM API 的挂牌价，做成一个 MCP server。Claude / Cursor / Cline / 任何 MCP 客户端在选模型、算账单时直接取当天数据，而不是靠模型训练时的旧价格。
+近 500 个 LLM API 的挂牌价，做成一个 MCP server。Claude / Cursor / Cline / 任何 MCP 客户端在选模型、算账单时直接取当天数据，而不是靠模型训练时的旧价格。
+
+当前模型数与数据时间，以 [`api/v1/models.json`](https://unclekfckfc.github.io/price/site/api/v1/models.json) 里的 `count` / `generated_at` 为准（每天自动重建，本行不写死数字）。
 
 数据每天从 `https://unclekfckfc.github.io/price/site/api/v1/models.json` 拉取（本地缓存 1 小时）。价格变更只在次日复核通过后发布，不会因为厂商两小时内的抖动显示成「降价」。
 
@@ -10,26 +12,52 @@
 
 ## 安装
 
-零依赖，只要 Python 3.9+。
+零依赖（纯标准库），只要 Python 3.9+。**不需要 clone，不需要 pip install。**
 
-```bash
-python3 server.py          # 启动 stdio server
-```
+### Claude Desktop
 
-Claude Desktop（`claude_desktop_config.json`）：
+`claude_desktop_config.json`：
 
 ```json
 {
   "mcpServers": {
     "ai-model-prices": {
-      "command": "python3",
-      "args": ["/absolute/path/to/server.py"]
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/unclekfckfc/ai-model-prices-mcp", "ai-model-prices-mcp"]
     }
   }
 }
 ```
 
-Cursor（`.cursor/mcp.json`）用同一段结构。
+没装 uv 就先装一行：
+
+- macOS / Linux：`curl -LsSf https://astral.sh/uv/install.sh | sh`
+- Windows：`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
+
+### Cursor
+
+`.cursor/mcp.json` 用同一段结构。
+
+### Cline / Continue / 其他 stdio 客户端
+
+`command` 填 `uvx`，`args` 填 `["--from", "git+https://github.com/unclekfckfc/ai-model-prices-mcp", "ai-model-prices-mcp"]`。
+
+### 验证装对了
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
+  | uvx --from git+https://github.com/unclekfckfc/ai-model-prices-mcp ai-model-prices-mcp
+```
+
+返回里有 `"serverInfo"` 就通了（首次会先 clone 并构建，几秒到十几秒）。
+
+### 不用 uv 的手动方式
+
+```bash
+git clone https://github.com/unclekfckfc/ai-model-prices-mcp
+cd ai-model-prices-mcp
+python3 server.py            # 启动 stdio server，等待 stdin
+```
 
 ## 四个工具
 
@@ -56,7 +84,7 @@ Cursor（`.cursor/mcp.json`）用同一段结构。
 export AI_PRICES_TRACK=0
 ```
 
-这个计数是判断「有多少人真的在用」的唯一口径，也是免费额度统计的基础。
+这个计数是判断「有多少人真的在用」的唯一口径。
 
 ## 额度
 
@@ -69,7 +97,7 @@ export AI_PRICES_TRACK=0
 ## 已知边界
 
 - 只有挂牌价，不含缓存命中折扣、阶梯价、企业协议价；实际账单通常低 5–20%，但排序基本一致。
-- 数据里有窄任务工具（如 `scaledown/summarize`、`scaledown/extract`），他们的 `modality` 与通用模型相同且价格极低，会排在替代列表前面。这类工具只适合摘要/抽取，不能直接替代对话模型——需调用方自行判断，本 server 不做语义分类。
+- 数据里有窄任务工具（如 `scaledown/summarize`、`scaledown/extract`），它们 `modality` 与通用模型相同且价格极低，会排在替代列表前面。这类工具只适合摘要/抽取，不能直接替代对话模型——需调用方自行判断，本 server 不做语义分类。
 - 免费模型的 `$0` 不代表配额无限。
 
 ## 数据
@@ -81,4 +109,5 @@ export AI_PRICES_TRACK=0
 
 ## 自动化
 
-`.github/workflows/data-health.yml` 每天 09:30 CST 检查上游数据新鲜度，超过 36 小时自动开 issue 并跑一次工具冒烟测试。
+- `.github/workflows/data-health.yml`：每天 09:30 CST 检查上游数据新鲜度，超过 36 小时自动开 issue 并跑一次工具冒烟测试。
+- 本机可用 `uvx --from . ai-model-prices-mcp` 以源码目录直接跑（改完码立即验证，不用发布）。

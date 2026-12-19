@@ -30,6 +30,20 @@ jobs:
               f.write("count=%s\n" % d["count"])
               f.write("stale=%s\n" % ("1" if age > 36 else "0"))
           PY
+      - name: Smoke test uvx install path (what users actually run)
+        run: |
+          set -e
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+            | timeout 240 uvx --from "git+https://github.com/${GITHUB_REPOSITORY}" ai-model-prices-mcp > /tmp/uvx.jsonl
+          python3 - <<'PY'
+          import json
+          lines=[json.loads(l) for l in open('/tmp/uvx.jsonl') if l.strip()]
+          ok=[d for d in lines if d.get('id')==1 and 'serverInfo' in (d.get('result') or {})]
+          assert ok, 'uvx install path broken: README one-liner would fail'
+          print('uvx install ok:', ok[0]['result']['serverInfo'])
+          PY
       - name: Open issue when data is stale
         if: steps.chk.outputs.stale == '1'
         uses: actions/github-script@v7

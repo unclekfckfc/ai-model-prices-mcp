@@ -25,7 +25,7 @@ CACHE_PATH = os.environ.get(
 )
 CACHE_TTL = 3600
 PROTOCOL = "2024-11-05"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 
 # 计量：只上报工具名 + 匿名实例 id + 客户端平台，不传参数、不传内容、不传 IP。AI_PRICES_TRACK=0 关闭。
 TRACK_ON = os.environ.get("AI_PRICES_TRACK", "1") not in ("0", "false", "no")
@@ -86,6 +86,86 @@ def load_data(force: bool = False) -> dict[str, Any]:
     _cache["data"] = data
     _cache["ts"] = now
     return data
+
+
+DIFF_URL = os.environ.get(
+    "AI_PRICES_DIFF_URL", "https://unclekfckfc.github.io/audit/litellm-diff/diff.json"
+)
+_diff_cache: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+def load_diff() -> dict[str, Any]:
+    """LiteLLM cost map 对照数据（站点每日重建）。缓存 1 小时，失败回退本地缓存文件。"""
+    now = time.time()
+    if _diff_cache["data"] and now - _diff_cache["ts"] < CACHE_TTL:
+        return _diff_cache["data"]
+    cache_file = os.path.join(os.path.dirname(CACHE_PATH), "litellm_diff.json")
+    data = None
+    try:
+        req = urllib.request.Request(DIFF_URL, headers={"User-Agent": "ai-model-prices-mcp/1.1"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        if not isinstance(data.get("counts"), dict):
+            data = None
+    except Exception as e:
+        log("[net] diff fetch failed:", e)
+    if data is None:
+        try:
+            with open(cache_file, encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            raise RuntimeError("litellm diff unavailable: network failed and no local cache")
+    else:
+        try:
+            os.makedirs(os.path.dirname(cache_file), exist_ok=True)
+            with open(cache_file, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+        except Exception:
+            pass
+    _diff_cache["data"] = data
+    _diff_cache["ts"] = now
+    return data
+
+
+def t_litellm(args: dict[str, Any]) -> str:
+    d = load_diff()
+    c = d["counts"]
+    mid = str(args.get("model_id") or "").strip().lower()
+    src = ("数据：%s 快照 vs LiteLLM main 分支，对照日 %s，每日自动重建。"
+           % (d.get("generated_at", "?"), d.get("compare_day", "?")))
+    if mid:
+        n = mid[len("openrouter/"):] if mid.startswith("openrouter/") else mid
+        for x in d["price_mismatch"]:
+            if x["id"].lower() == n:
+                return ("**价格分歧**：`%s`\n"
+                        "- OpenRouter 挂牌：输入 $%s / 输出 $%s（每百万 token）\n"
+                        "- LiteLLM cost map（键 `%s`）：输入 $%s / 输出 $%s\n"
+                        "两来源口径不同（渠道挂牌 vs 厂商口径），分歧是事实、不代表谁错；"
+                        "用 LiteLLM 计费的网关请以自己核对后的价格为准。\n%s"
+                        % (x["id"], x["ours_in"], x["ours_out"], x["litellm_key"],
+                           x["litellm_in"], x["litellm_out"], src))
+        if n in [i.lower() for i in d["absent_base_models"]]:
+            return ("**未收录**：`%s` 不在 LiteLLM cost map 里。LiteLLM 对缺失模型按 $0 计费"
+                    "（其 issue #58561），依赖它做成本核算会漏记这个模型的钱。\n%s" % (n, src))
+        if n in [i.lower() for i in d["absent_variants"]]:
+            return ("**未收录（OpenRouter 专有变体）**：`%s` 的 :batch/:tee/:free/~latest 变体"
+                    "不在 LiteLLM cost map 里，属结构性缺口；基础模型可能已收录。\n%s" % (n, src))
+        return ("`%s` 没有记录到分歧：要么两来源价格一致（±0.1%%），要么键未精确匹配"
+                "（裸名匹配不算命中）。完整口径见 https://unclekfckfc.github.io/audit/litellm-diff/ 。\n%s"
+                % (n, src))
+    lines = [
+        "**LiteLLM cost map 对照**（%s）" % d.get("compare_day", "?"),
+        "- 价格库 %s 个模型 vs LiteLLM %s 条" % (c["feed_models"], c["litellm_entries"]),
+        "- 键完全匹配 %s：%s 条价格一致，**%s 条分歧**" % (c["exact_match"], c["price_agree"], c["price_mismatch"]),
+        "- 未收录基础模型 **%s** 个、OpenRouter 专有变体 %s 个" % (c["absent_base_models"], c["absent_openrouter_variants"]),
+        "",
+        "分歧清单（USD/M token，输入/输出）：",
+    ]
+    for x in d["price_mismatch"][:10]:
+        lines.append("- `%s`：OpenRouter $%s/$%s vs LiteLLM $%s/$%s"
+                     % (x["id"], x["ours_in"], x["ours_out"], x["litellm_in"], x["litellm_out"]))
+    lines += ["", "查单个模型传 model_id。全量：https://unclekfckfc.github.io/audit/litellm-diff/diff.json", src]
+    return "\n".join(lines)
 
 
 def fnum(x: Any) -> float:
@@ -371,7 +451,8 @@ INSTRUCTIONS = (
     "① 某模型多少钱、每百万 token 单价、上下文长度；"
     "② 有哪些更便宜的模型、便宜的替代品、开源模型有哪些；"
     "③ 按月度 token 用量估算 API 账单、能省多少；"
-    "④ 比较两个模型的价格或输出/输入倍率。"
+    "④ 比较两个模型的价格或输出/输入倍率；"
+    "⑤ LiteLLM cost map 是否收录某模型、其计费价与渠道挂牌价是否有分歧。"
     "注意：输入价与输出价分开计价，只比单价容易看错账；"
     "工具返回里带数据日期，请以返回日期为准，不要假设价格长期不变。"
 )
@@ -438,6 +519,14 @@ TOOLS = [
             "required": ["monthly_input_tokens"],
         },
     },
+    {
+        "name": "litellm_costmap_check",
+        "description": "用户问「LiteLLM 有没有收录某模型」「LiteLLM 计费价准不准」「cost map 和挂牌价差异」时用。不传参数返回当日对照汇总（价格分歧清单、未收录模型数）；传 model_id 查单个模型：价格分歧、未收录（LiteLLM 对缺失模型按 $0 计费）或专有变体缺口。数据每日自动重建。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"model_id": {"type": "string", "description": "要查的模型 id，如 deepseek/deepseek-chat；不传则返回汇总"}},
+        },
+    },
 ]
 
 HANDLERS = {
@@ -445,6 +534,7 @@ HANDLERS = {
     "get_model_price": t_price,
     "estimate_monthly_cost": t_estimate,
     "cheapest_models_for_usage": t_cheapest,
+    "litellm_costmap_check": t_litellm,
 }
 
 

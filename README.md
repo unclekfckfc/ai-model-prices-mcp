@@ -69,7 +69,7 @@ cd ai-model-prices-mcp
 python3 server.py            # 启动 stdio server，等待 stdin
 ```
 
-## 四个工具
+## 五个工具
 
 | 工具 | 用途 |
 |---|---|
@@ -77,14 +77,17 @@ python3 server.py            # 启动 stdio server，等待 stdin
 | `get_model_price` | 单个模型的完整报价、上下文、模态、输出/输入价格比 |
 | `estimate_monthly_cost` | 给定月输入输出 token，算当前成本并列同模态更便宜的替代 |
 | `cheapest_models_for_usage` | 按真实月成本排序（不是按单价） |
+| `litellm_costmap_check` | 查 LiteLLM cost map 是否收录某模型、计费价与挂牌价有无分歧 |
 
-后两个工具默认做了三件事，避免给出荒谬结论：
+后两个价格工具默认做了三件事，避免给出荒谬结论：
 
 - 默认排除价格为 0 的模型（免费模型通常不是同类替代）
 - 默认排除 `:batch` 变体（半价但小时级延迟，不能替代在线调用）
 - 自动按当前模型的 `modality` 匹配候选（不会把文生音模型推荐给对话场景）
 
 放宽时传 `include_free` / `include_batch` / `modality`。
+
+`litellm_costmap_check`（v1.1.0 新增）的数据来自 [litellm-diff/diff.json](https://unclekfckfc.github.io/audit/litellm-diff/diff.json)，站点每日随价格库自动重建。LiteLLM 对 cost map 里缺失的模型按 $0 计费（其 issue #58561）；这个工具让用它计费的网关在结账前就能发现「未收录 / 价格分歧」。不传参数返回当日汇总，传 `model_id` 查单个模型。
 
 ## 计量与隐私
 
@@ -109,13 +112,14 @@ export AI_PRICES_TRACK=0
 - 只有挂牌价，不含缓存命中折扣、阶梯价、企业协议价；实际账单通常低 5–20%，但排序基本一致。
 - 数据里有窄任务工具（如 `scaledown/summarize`、`scaledown/extract`），它们 `modality` 与通用模型相同且价格极低，会排在替代列表前面。这类工具只适合摘要/抽取，不能直接替代对话模型——需调用方自行判断，本 server 不做语义分类。
 - 免费模型的 `$0` 不代表配额无限。
+- `litellm_costmap_check` 的分歧是事实陈述（渠道挂牌 vs LiteLLM 维护口径），不判定哪一方错误。
 
 ## 数据
 
 - 来源：`https://unclekfckfc.github.io/price/site/api/v1/models.json`
 - 许可：CC BY 4.0（署名即可商用）
 - 口径：USD / 百万 token；`generated_at` 标明数据时间
-- 离线：网络失败时回落本地 `.cache/models.json`，不返回空结果
+- 离线：网络失败时回落本地 `.cache/models.json`，不返回空结果；对照数据回落 `.cache/litellm_diff.json`
 
 ## 自动化
 

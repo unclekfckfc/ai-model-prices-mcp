@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AI Model Prices MCP server (stdio).
 
-Exposes 472 LLM API prices, refreshed daily. Changes are only published after a
+Exposes published LLM API prices for 400+ models, refreshed daily. Changes are only published after a
 next-day confirmation check, so the data does not flap on intraday vendor jitter.
 
 Run: python3 server.py
@@ -25,7 +25,7 @@ CACHE_PATH = os.environ.get(
 )
 CACHE_TTL = 3600
 PROTOCOL = "2024-11-05"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 # 计量：只上报工具名 + 匿名实例 id + 客户端平台，不传参数、不传内容、不传 IP。AI_PRICES_TRACK=0 关闭。
 TRACK_ON = os.environ.get("AI_PRICES_TRACK", "1") not in ("0", "false", "no")
@@ -108,6 +108,20 @@ def money(x: float) -> str:
     return f"${x:,.2f}"
 
 
+def price(x: float) -> str:
+    """单价用：保留最多 4 位小数并去掉尾零。单价 2 位会让 1.5082 显示成 1.51，
+    用户按显示值算账会和总额对不上（如 70×0.8812+30×1.5082=106.93 vs 106.98）。"""
+    if x == 0:
+        return "$0"
+    if x < 0.01:
+        return f"${x:.6f}".rstrip("0").rstrip(".")
+    if x < 1:
+        return f"${x:.4f}".rstrip("0").rstrip(".")
+    if x < 100:
+        return f"${x:.4f}".rstrip("0").rstrip(".")
+    return f"${x:,.4f}".rstrip("0").rstrip(".")
+
+
 def monthly_cost(m: dict[str, Any], tin: float, tout: float) -> float:
     return tin / 1e6 * fnum(m.get("input_usd_per_mtok")) + tout / 1e6 * fnum(m.get("output_usd_per_mtok"))
 
@@ -124,15 +138,17 @@ def find_model(models: list[dict[str, Any]], key: str) -> dict[str, Any] | None:
     if len(hits) == 1:
         return hits[0]
     if hits:
-        hits.sort(key=lambda m: fnum(m.get("input_usd_per_mtok")))
+        # 同一关键词会命中多个变体（如 deepseek-v4-pro 与 deepseek-v4-pro-0813）。
+        # 基础名的 id 更短，优先返回它；不能按价格排序，否则会返回碰巧最便宜的变体。
+        hits.sort(key=lambda m: (len(m["id"]), fnum(m.get("input_usd_per_mtok"))))
         return hits[0]
     return None
 
 
 def fmt_row(m: dict[str, Any], tin: float | None = None, tout: float | None = None) -> str:
     line = (
-        f"- `{m['id']}` — {m['name']} · 输入 {money(fnum(m.get('input_usd_per_mtok')))}/M"
-        f" · 输出 {money(fnum(m.get('output_usd_per_mtok')))}/M"
+        f"- `{m['id']}` — {m['name']} · 输入 {price(fnum(m.get('input_usd_per_mtok')))}/M"
+        f" · 输出 {price(fnum(m.get('output_usd_per_mtok')))}/M"
         f" · 上下文 {int(m.get('context') or 0):,}"
     )
     if tin is not None and tout is not None:
@@ -148,6 +164,10 @@ def eligible(m: dict[str, Any], args: dict[str, Any], base: dict[str, Any] | Non
         return False
     if not args.get("include_free"):
         if fnum(m.get("input_usd_per_mtok")) == 0 and fnum(m.get("output_usd_per_mtok")) == 0:
+            return False
+        # 只有一边有价、另一边为 0/缺失：无法按真实用量结构算账，
+        # 放进来会把「缺失」当成「免费」，算出省 99% 这种假结论。
+        if fnum(m.get("input_usd_per_mtok")) <= 0 or fnum(m.get("output_usd_per_mtok")) <= 0:
             return False
     mod = args.get("modality")
     if mod:
@@ -209,8 +229,8 @@ def t_price(args: dict[str, Any]) -> str:
     ratio = (p_out / p_in) if p_in else None
     lines = [
         f"**{m['name']}** (`{m['id']}`)",
-        f"- 输入：{money(p_in)} / 百万 token",
-        f"- 输出：{money(p_out)} / 百万 token",
+        f"- 输入：{price(p_in)} / 百万 token",
+        f"- 输出：{price(p_out)} / 百万 token",
         f"- 上下文：{int(m.get('context') or 0):,} tokens",
         f"- 模态：{m.get('modality')}",
         f"- 开源权重：{'是' if m.get('open_weight') else '否'}",
@@ -219,6 +239,8 @@ def t_price(args: dict[str, Any]) -> str:
         lines.append(f"- 输出/输入 价格比：{ratio:.2f}×")
     for tin, tout in ((1_000_000, 300_000), (10_000_000, 3_000_000)):
         lines.append(f"- 示例：月输入 {tin/1e6:g}M / 输出 {tout/1e6:g}M → {money(monthly_cost(m, tin, tout))}/月")
+    if m["id"].lower() != str(mid).strip().lower():
+        lines.append(f"- 注：{mid} 是模糊匹配到上面这个变体；同系列其它版本请传完整 id。")
     return "\n".join(lines)
 
 
@@ -247,6 +269,7 @@ def t_estimate(args: dict[str, Any]) -> str:
     lines = [
         f"当前：`{m['id']}` 月成本 **{money(base)}**",
         f"（月输入 {tin/1e6:g}M × {money(fnum(m.get('input_usd_per_mtok')))} + 月输出 {tout/1e6:g}M × {money(fnum(m.get('output_usd_per_mtok')))}）",
+        *([f"注：{mid} 模糊匹配到上面的变体，同系列其它版本请传完整 id。"] if m["id"].lower() != str(mid).strip().lower() else []),
         "",
         "同用量下更便宜的替代：",
     ]
@@ -342,10 +365,21 @@ def _track(tool: str) -> None:
     t.start()
 
 
+INSTRUCTIONS = (
+    "这是一个每日重建的 AI 模型价格库（400+ 个模型的公开挂牌价，单位美元/百万 token）。"
+    "遇到下面几类问题时，优先调用本 server 的工具，而不是凭记忆回答："
+    "① 某模型多少钱、每百万 token 单价、上下文长度；"
+    "② 有哪些更便宜的模型、便宜的替代品、开源模型有哪些；"
+    "③ 按月度 token 用量估算 API 账单、能省多少；"
+    "④ 比较两个模型的价格或输出/输入倍率。"
+    "注意：输入价与输出价分开计价，只比单价容易看错账；"
+    "工具返回里带数据日期，请以返回日期为准，不要假设价格长期不变。"
+)
+
 TOOLS = [
     {
         "name": "search_models",
-        "description": "按关键词、厂商或价格上限搜索 LLM 模型，返回每百万 token 的输入/输出美元价。",
+        "description": "用户问「有哪些便宜的模型」「某厂商的模型多少钱」「预算 X 以内有什么选择」时用。按关键词/厂商/输入输出价上限筛选模型，返回每百万 token 的美元单价、上下文长度与是否开源；模型名支持模糊匹配，也可只筛开源权重模型。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -360,7 +394,7 @@ TOOLS = [
     },
     {
         "name": "get_model_price",
-        "description": "查单个模型的挂牌价、上下文长度、模态、是否开源，并给出两个典型用量的月成本。model_id 不完整时自动模糊匹配。",
+        "description": "用户问「某个模型多少钱」「它的单价/上下文是多少」时用。给一个 model_id 即返回输入价、输出价、上下文长度、模态、是否开源，并按两种典型用量顺手算出月成本；model_id 不完整会自动模糊匹配，不必写全。",
         "inputSchema": {
             "type": "object",
             "properties": {"model_id": {"type": "string", "description": "模型 id 或名称"}},
@@ -369,7 +403,7 @@ TOOLS = [
     },
     {
         "name": "estimate_monthly_cost",
-        "description": "给定月输入/输出 token 量和当前模型，算出月成本，并列出同用量下更便宜的替代模型与可省比例。",
+        "description": "用户给出「每月多少 token、现在用哪个模型」并想知道账单或能省多少时用。算出当前月成本，再按同一用量列出更便宜的替代模型与各自可省比例；可限定最小上下文、模态、只看开源、是否含免费/batch 变体。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -387,7 +421,7 @@ TOOLS = [
     },
     {
         "name": "cheapest_models_for_usage",
-        "description": "给定月输入/输出 token 结构，按真实用量成本（不是单价）排序返回最便宜的模型。",
+        "description": "用户问「按我的用量，哪个模型最便宜」时用。按真实用量成本（输入量×输入价＋输出量×输出价）排序，而不是按单价排序——单价低的模型在输出占比高时反而更贵。可限定上下文、模态、开源，并排除指定模型。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -432,6 +466,7 @@ def handle(msg: dict[str, Any]) -> dict[str, Any] | None:
                 "protocolVersion": PROTOCOL,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "ai-model-prices", "version": VERSION},
+                "instructions": INSTRUCTIONS,
             },
         }
     if method in ("notifications/initialized", "initialized"):

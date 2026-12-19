@@ -1,0 +1,29 @@
+{
+  "manifest_version": "0.3",
+  "name": "ai-model-prices-mcp",
+  "displayName": "AI Model Prices MCP",
+  "version": "1.1.0",
+  "description": "Live AI model prices: per-model price lookup for 477 models and LiteLLM cost-map self-check.",
+  "author": {
+    "name": "unclekfckfc",
+    "url": "https://unclekfckfc.github.io"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/unclekfckfc/ai-model-prices-mcp.git"
+  },
+  "server": {
+    "type": "python",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "python",
+      "args": ["${__dirname}/server.py"]
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "python": ">=3.9"
+    }
+  }
+}

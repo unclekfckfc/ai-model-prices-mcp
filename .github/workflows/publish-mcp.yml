@@ -1,0 +1,79 @@
+name: Publish to MCP Registry
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish-mcp.yml"
+      - "manifest.json"
+      - "server.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "lts/*"
+
+      - name: Build MCPB bundle
+        run: |
+          mkdir -p dist
+          npx -y @anthropic-ai/mcpb pack . dist/ai-model-prices-mcp.mcpb
+
+      - name: Create GitHub release and upload bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VER=$(python3 -c "import json;print(json.load(open('manifest.json'))['version'])")
+          TAG="v$VER"
+          gh release create "$TAG" --title "MCPB $TAG" --notes "MCPB bundle for MCP Registry: io.github.unclekfckfc/ai-model-prices-mcp" || true
+          gh release upload "$TAG" dist/ai-model-prices-mcp.mcpb --clobber
+
+      - name: Generate server.json for registry
+        run: |
+          python3 - <<'PY'
+          import json, hashlib, os
+          ver = json.load(open('manifest.json'))['version']
+          data = open('dist/ai-model-prices-mcp.mcpb', 'rb').read()
+          sha = hashlib.sha256(data).hexdigest()
+          owner = os.environ['GITHUB_REPOSITORY_OWNER'].lower()
+          repo = 'ai-model-prices-mcp'
+          server = {
+            "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+            "name": "io.github.%s/%s" % (owner, repo),
+            "description": "AI model prices: live per-model price lookup and LiteLLM cost-map self-check.",
+            "repository": {
+              "url": "https://github.com/%s/%s" % (os.environ['GITHUB_REPOSITORY_OWNER'], repo),
+              "source": "github"
+            },
+            "version": ver,
+            "packages": [{
+              "registryType": "mcpb",
+              "identifier": "https://github.com/%s/%s/releases/download/v%s/ai-model-prices-mcp.mcpb" % (os.environ['GITHUB_REPOSITORY_OWNER'], repo, ver),
+              "fileSha256": sha,
+              "transport": {"type": "stdio"}
+            }]
+          }
+          json.dump(server, open('server.json', 'w'), indent=2)
+          print(open('server.json').read())
+          PY
+
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.28/mcp-publisher_linux_amd64.tar.gz" | tar xz
+
+      - name: Publish to MCP Registry (OIDC)
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

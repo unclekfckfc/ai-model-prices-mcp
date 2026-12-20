@@ -1,5 +1,7 @@
 # ai-model-prices-mcp
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-unclekfckfc-ai-model-prices-mcp-e051642b/badge.svg)](https://www.tensorblock.co/mcp/servers/github-unclekfckfc-ai-model-prices-mcp-e051642b)
+
 近 500 个 LLM API 的挂牌价，做成一个 MCP server。Claude / Cursor / Cline / 任何 MCP 客户端在选模型、算账单时直接取当天数据，而不是靠模型训练时的旧价格。
 
 当前模型数与数据时间，以 [`api/v1/models.json`](https://unclekfckfc.github.io/price/site/api/v1/models.json) 里的 `count` / `generated_at` 为准（每天自动重建，本行不写死数字）。
